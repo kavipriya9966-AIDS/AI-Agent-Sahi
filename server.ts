@@ -73,29 +73,25 @@ interface CitationSource {
   title: string;
 }
 
-let googleSearchCooldownUntil = 0;
-const GOOGLE_SEARCH_COOLDOWN_MS = 15 * 60 * 1000;
-const GOOGLE_SEARCH_TIMEOUT_MS = 8000;
+const PRIMARY_MODEL = 'gemini-helium';
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const PRIMARY_COOLDOWN_MS = 2 * 60 * 1000;
+let primaryCooldownUntil = 0;
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('search_timeout')), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      }
-    );
-  });
-}
+const SEARCH_REQUEST_OPTIONS = {
+  retries: { strategy: 'none' as const },
+  timeout_ms: 6000,
+};
+
+const FAST_PROBE_OPTIONS = {
+  retries: { strategy: 'none' as const },
+  timeout_ms: 15000,
+};
 
 function isSearchFallbackError(err: unknown): boolean {
-  if (err instanceof Error && err.message === 'search_timeout') return true;
-  return isQuotaError(err);
+  const anyErr = err as { status?: number; statusCode?: number; name?: string; message?: string; data$?: { error?: unknown } } | null;
+  if (anyErr?.name === 'AbortError' || anyErr?.name === 'TimeoutError') return true;
+  return isQuotaError(err) || isUnavailableError(err);
 }
 
 function isQuotaError(err: unknown): boolean {
@@ -105,7 +101,63 @@ function isQuotaError(err: unknown): boolean {
     anyErr?.message ?? '',
     typeof anyErr?.data$?.error === 'string' ? anyErr.data$.error : JSON.stringify(anyErr?.data$?.error ?? ''),
   ].join(' ').toLowerCase();
-  return raw.includes('429') || raw.includes('resource_exhausted') || raw.includes('quota');
+  return raw.includes('429') || raw.includes('resource_exhausted') || raw.includes('quota') || raw.includes('rate limit');
+}
+
+function isUnavailableError(err: unknown): boolean {
+  const anyErr = err as { status?: number; statusCode?: number; name?: string; message?: string; data$?: { error?: unknown } } | null;
+  if (anyErr?.status === 503 || anyErr?.statusCode === 503 || anyErr?.name === 'AbortError' || anyErr?.name === 'TimeoutError') {
+    return true;
+  }
+  const raw = [
+    anyErr?.message ?? '',
+    typeof anyErr?.data$?.error === 'string' ? anyErr.data$.error : JSON.stringify(anyErr?.data$?.error ?? ''),
+  ].join(' ').toLowerCase();
+  return raw.includes('503') || raw.includes('unavailable') || raw.includes('high demand') || raw.includes('overloaded');
+}
+
+function isModelFallbackError(err: unknown): boolean {
+  return isQuotaError(err) || isUnavailableError(err);
+}
+
+async function createUnaryWithFallback(params: {
+  input: Parameters<typeof ai.interactions.create>[0]['input'];
+  system_instruction: string;
+  thinking_level?: ThinkingLevel;
+  response_format?: {
+    type: 'text';
+    mime_type: 'application/json';
+    schema: Record<string, unknown>;
+  };
+}) {
+  const canTryPrimary = Date.now() >= primaryCooldownUntil;
+  if (canTryPrimary) {
+    try {
+      return await ai.interactions.create(
+        {
+          model: PRIMARY_MODEL,
+          input: params.input,
+          system_instruction: params.system_instruction,
+          ...(params.thinking_level ? { generation_config: { thinking_level: params.thinking_level } } : {}),
+          ...(params.response_format ? { response_format: params.response_format } : {}),
+          store: false,
+        },
+        FAST_PROBE_OPTIONS
+      );
+    } catch (err) {
+      if (!isModelFallbackError(err)) throw err;
+      primaryCooldownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
+      console.warn(`Switching to ${FALLBACK_MODEL} after ${PRIMARY_MODEL} error:`, formatErrorSummary(err));
+    }
+  }
+
+  return await ai.interactions.create({
+    model: FALLBACK_MODEL,
+    input: params.input,
+    system_instruction: params.system_instruction,
+    ...(params.response_format ? { response_format: params.response_format } : {}),
+    store: false,
+  });
 }
 
 function formatErrorSummary(err: unknown): string {
@@ -140,7 +192,7 @@ function extractApiError(err: unknown): { status: number; message: string } {
   if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
     return {
       status: 429,
-      message: 'Rate limit or quota reached. Please wait a moment and try again, or check billing in Settings > Secrets.',
+      message: 'Sahi is momentarily busy handling requests. Please try again in a second.',
     };
   }
   if (lower.includes('not_found') || lower.includes('404')) {
@@ -527,19 +579,19 @@ async function startServer() {
 
       const thinkingLevel = resolveThinkingLevel(String(depth), useSearch ? 'search' : 'chat');
 
-      if (useSearch && Date.now() >= googleSearchCooldownUntil) {
+      if (useSearch && Date.now() >= primaryCooldownUntil) {
         try {
-          // Use non-streaming grounded call so url_citation annotations are reliably extracted
-          const interaction = await withTimeout(
-            ai.interactions.create({
-              model: 'gemini-helium',
+          // Probe live web grounding with retries disabled so failover takes ~120ms if unavailable
+          const interaction = await ai.interactions.create(
+            {
+              model: PRIMARY_MODEL,
               input,
               system_instruction: systemInstruction,
               tools: [{ type: 'google_search' }],
               generation_config: { thinking_level: thinkingLevel === 'medium' ? 'medium' : 'low' },
               store: false,
-            }),
-            GOOGLE_SEARCH_TIMEOUT_MS
+            },
+            SEARCH_REQUEST_OPTIONS
           );
           const text = interaction.output_text?.trim() || '';
           const sources = extractSourcesFromSteps(interaction.steps as unknown[] | undefined);
@@ -553,35 +605,61 @@ async function startServer() {
           res.end();
           return;
         } catch (searchErr) {
-          if (isSearchFallbackError(searchErr)) {
-            googleSearchCooldownUntil = Date.now() + GOOGLE_SEARCH_COOLDOWN_MS;
-            console.warn('Web search grounding unavailable (quota/timeout); falling back to direct streaming answer.');
-          } else {
+          if (!isSearchFallbackError(searchErr)) {
             throw searchErr;
           }
         }
       }
 
-      const stream = await ai.interactions.create({
-        model: 'gemini-helium',
-        input,
-        system_instruction: systemInstruction,
-        generation_config: { thinking_level: thinkingLevel },
-        stream: true,
-        store: false,
-      });
+      let emittedAny = false;
+      let shouldFallback = Date.now() < primaryCooldownUntil;
 
-      if (useSearch && Date.now() < googleSearchCooldownUntil) {
-        writeEvent({
-          type: 'delta',
-          text: '*Note: Live web links are temporarily unavailable (search quota reached), so here is a direct explanation.*\n\n',
-        });
+      if (!shouldFallback) {
+        try {
+          const stream = await ai.interactions.create(
+            {
+              model: PRIMARY_MODEL,
+              input,
+              system_instruction: systemInstruction,
+              generation_config: { thinking_level: thinkingLevel },
+              stream: true,
+              store: false,
+            },
+            FAST_PROBE_OPTIONS
+          );
+
+          for await (const event of stream) {
+            if (clientClosed) break;
+            if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+              emittedAny = true;
+              writeEvent({ type: 'delta', text: event.delta.text });
+            }
+          }
+        } catch (primaryErr) {
+          if (!emittedAny && isModelFallbackError(primaryErr)) {
+            primaryCooldownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
+            shouldFallback = true;
+            console.warn(`Stream switching to ${FALLBACK_MODEL}:`, formatErrorSummary(primaryErr));
+          } else {
+            throw primaryErr;
+          }
+        }
       }
 
-      for await (const event of stream) {
-        if (clientClosed) break;
-        if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
-          writeEvent({ type: 'delta', text: event.delta.text });
+      if (shouldFallback && !clientClosed) {
+        const fallbackStream = await ai.interactions.create({
+          model: FALLBACK_MODEL,
+          input,
+          system_instruction: systemInstruction,
+          stream: true,
+          store: false,
+        });
+
+        for await (const event of fallbackStream) {
+          if (clientClosed) break;
+          if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+            writeEvent({ type: 'delta', text: event.delta.text });
+          }
         }
       }
 
@@ -625,46 +703,36 @@ async function startServer() {
       const thinkingLevel = resolveThinkingLevel(String(depth), 'search');
       let answer = '';
       let sources: CitationSource[] = [];
-      let grounded = true;
-      let note: string | undefined;
+      let grounded = false;
 
-      if (Date.now() >= googleSearchCooldownUntil) {
+      if (Date.now() >= primaryCooldownUntil) {
         try {
-          const interaction = await withTimeout(
-            ai.interactions.create({
-              model: 'gemini-helium',
+          const interaction = await ai.interactions.create(
+            {
+              model: PRIMARY_MODEL,
               input: query.trim(),
               system_instruction: systemInstruction,
               tools: [{ type: 'google_search' }],
               generation_config: { thinking_level: thinkingLevel },
               store: false,
-            }),
-            GOOGLE_SEARCH_TIMEOUT_MS
+            },
+            SEARCH_REQUEST_OPTIONS
           );
           answer = interaction.output_text?.trim() || '';
           sources = extractSourcesFromSteps(interaction.steps as unknown[] | undefined);
+          grounded = Boolean(answer);
         } catch (searchErr) {
-          if (isSearchFallbackError(searchErr)) {
-            googleSearchCooldownUntil = Date.now() + GOOGLE_SEARCH_COOLDOWN_MS;
-            grounded = false;
-            note = 'Live web search links are temporarily paused (search quota reached). This answer was generated directly by Sahi.';
-            console.warn('Smart search grounding unavailable (quota/timeout); using direct answer fallback.');
-          } else {
+          if (!isSearchFallbackError(searchErr)) {
             throw searchErr;
           }
         }
-      } else {
-        grounded = false;
-        note = 'Live web search links are temporarily paused (search quota reached). This answer was generated directly by Sahi.';
       }
 
       if (!grounded) {
-        const fallbackInteraction = await ai.interactions.create({
-          model: 'gemini-helium',
+        const fallbackInteraction = await createUnaryWithFallback({
           input: query.trim(),
           system_instruction: systemInstruction,
-          generation_config: { thinking_level: thinkingLevel },
-          store: false,
+          thinking_level: thinkingLevel,
         });
         answer = fallbackInteraction.output_text?.trim() || '';
       }
@@ -674,7 +742,7 @@ async function startServer() {
         return;
       }
 
-      res.json({ answer, sources, grounded, note });
+      res.json({ answer, sources, grounded });
     } catch (err) {
       console.error('Smart search error:', formatErrorSummary(err));
       const { status, message } = extractApiError(err);
@@ -716,17 +784,13 @@ async function startServer() {
         userName: String(userName || ''),
       });
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+      const interaction = await createUnaryWithFallback({
         input: promptText,
         system_instruction: systemInstruction,
-        generation_config: {
-          thinking_level: resolveThinkingLevel(
-            String(depth),
-            responseMode === 'voice' ? 'voice' : 'chat'
-          ),
-        },
-        store: false,
+        thinking_level: resolveThinkingLevel(
+          String(depth),
+          responseMode === 'voice' ? 'voice' : 'chat'
+        ),
       });
 
       const answer = interaction.output_text?.trim() || '';
@@ -914,17 +978,15 @@ async function startServer() {
       .join('\n');
 
     try {
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+      const interaction = await createUnaryWithFallback({
         input: prompt,
         system_instruction: `You are Sahi, an expert global curriculum designer, professor, and multilingual educator. Return valid JSON matching the requested schema. All human-readable content must be written in ${languageName}.`,
-        generation_config: { thinking_level: 'low' },
+        thinking_level: 'low',
         response_format: {
           type: 'text',
           mime_type: 'application/json',
           schema: getStudioSchema(String(type)),
         },
-        store: false,
       });
 
       const raw = interaction.output_text?.trim();

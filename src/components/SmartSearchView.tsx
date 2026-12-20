@@ -291,11 +291,6 @@ export function SmartSearchView({
                 <h2 className="font-display mt-1 text-xl sm:text-2xl font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
                   {entry.query}
                 </h2>
-                {entry.note && (
-                  <p className="mt-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E] dark:border-[#78350F] dark:bg-[#291B07] dark:text-[#FCD34D]">
-                    {entry.note}
-                  </p>
-                )}
 
                 <div className="mt-4">
                   <MarkdownContent content={entry.answer} rtl={rtl} />
