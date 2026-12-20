@@ -1,0 +1,261 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #F4F6FA;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #EDF1F7;
+  --color-line: #DFE4EE;
+  --color-line-strong: #C6D0E1;
+  --color-ink: #0F172A;
+  --color-ink-secondary: #475569;
+  --color-ink-muted: #64748B;
+  --color-accent: #1D4ED8;
+  --color-accent-hover: #1E40AF;
+  --color-accent-soft: #EFF6FF;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #F4F6FA;
+    color: #0F172A;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: #F4F6FA;
+    color: #0F172A;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  button, a, select, input, textarea {
+    outline-color: #2563EB;
+  }
+
+  :focus-visible {
+    outline: 2px solid #2563EB;
+    outline-offset: 2px;
+  }
+}
+
+html.dark,
+html.dark body {
+  background-color: #070B14;
+  color: #F1F5F9;
+}
+
+.sahi-app-shell {
+  background-color: #F4F6FA;
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(30, 64, 175, 0.08), transparent 70%),
+    radial-gradient(ellipse 40% 30% at 90% 10%, rgba(14, 165, 233, 0.06), transparent 70%);
+  color: #0F172A;
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+html.dark .sahi-app-shell {
+  background-color: #070B14;
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(37, 99, 235, 0.18), transparent 70%),
+    radial-gradient(ellipse 45% 35% at 88% 12%, rgba(56, 189, 248, 0.09), transparent 70%);
+  color: #F1F5F9;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.sahi-hero-panel {
+  background: linear-gradient(135deg, #091020 0%, #0E1B36 55%, #162B54 100%);
+  box-shadow: 0 20px 45px -24px rgba(9, 16, 32, 0.55);
+}
+
+.sahi-voice-console {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.14), transparent 55%),
+    linear-gradient(180deg, #0B1325 0%, #0F1C37 100%);
+  box-shadow: 0 22px 50px -28px rgba(9, 16, 32, 0.65);
+}
+
+.prose-academic {
+  font-size: 0.96875rem;
+  line-height: 1.7;
+  color: #1E293B;
+}
+
+html.dark .prose-academic {
+  color: #E2E8F0;
+}
+
+.prose-academic > *:first-child {
+  margin-top: 0;
+}
+
+.prose-academic > *:last-child {
+  margin-bottom: 0;
+}
+
+.prose-academic h1,
+.prose-academic h2,
+.prose-academic h3,
+.prose-academic h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: #0F172A;
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+  line-height: 1.3;
+}
+
+html.dark .prose-academic h1,
+html.dark .prose-academic h2,
+html.dark .prose-academic h3,
+html.dark .prose-academic h4 {
+  color: #F8FAFC;
+}
+
+.prose-academic h2 { font-size: 1.25rem; }
+.prose-academic h3 { font-size: 1.0625rem; }
+
+.prose-academic p {
+  margin: 0.6rem 0;
+}
+
+.prose-academic ul,
+.prose-academic ol {
+  margin: 0.6rem 0;
+  padding-left: 1.4rem;
+}
+
+.prose-academic ul {
+  list-style-type: disc;
+}
+
+.prose-academic ol {
+  list-style-type: decimal;
+}
+
+.prose-academic li {
+  margin: 0.35rem 0;
+}
+
+.prose-academic strong {
+  font-weight: 600;
+  color: #0F172A;
+}
+
+html.dark .prose-academic strong {
+  color: #F8FAFC;
+}
+
+.prose-academic code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background-color: #EDF1F7;
+  color: #1E3A8A;
+  padding: 0.12rem 0.35rem;
+  border-radius: 0.25rem;
+}
+
+html.dark .prose-academic code {
+  background-color: #16223A;
+  color: #93C5FD;
+}
+
+.prose-academic pre {
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.6;
+  background-color: #091020;
+  color: #E2E8F0;
+  border: 1px solid #1E2D4A;
+  padding: 0.95rem 1.05rem;
+  border-radius: 0.625rem;
+  overflow-x: auto;
+  margin: 0.85rem 0;
+}
+
+.prose-academic pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: inherit;
+}
+
+.prose-academic blockquote {
+  border: 1px solid #DFE4EE;
+  background-color: #F4F6FA;
+  padding: 0.75rem 1rem;
+  border-radius: 0.625rem;
+  margin: 0.85rem 0;
+  color: #334155;
+}
+
+html.dark .prose-academic blockquote {
+  border-color: #1F2D4A;
+  background-color: #0E1729;
+  color: #CBD5E1;
+}
+
+.prose-academic table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.85rem 0;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.prose-academic th,
+.prose-academic td {
+  border: 1px solid #DFE4EE;
+  padding: 0.55rem 0.75rem;
+  text-align: left;
+}
+
+html.dark .prose-academic th,
+html.dark .prose-academic td {
+  border-color: #1F2D4A;
+}
+
+.prose-academic th {
+  background-color: #EDF1F7;
+  font-weight: 600;
+  color: #0F172A;
+}
+
+html.dark .prose-academic th {
+  background-color: #13203A;
+  color: #F1F5F9;
+}
+
+@media print {
+  header, nav, .no-print {
+    display: none !important;
+  }
+  body, html.dark body {
+    background: #FFFFFF !important;
+    background-image: none !important;
+    color: #000000 !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

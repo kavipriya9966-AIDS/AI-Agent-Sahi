@@ -1,0 +1,6 @@
+{
+  "name": "Sahi",
+  "description": "Multilingual AI educational assistant for school students, college learners, teachers, and professors with voice interaction, step-by-step tutoring, and teaching resource generation.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
