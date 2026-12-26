@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Moon, Sun, X } from 'lucide-react';
 import { LANGUAGES, ROLES, SUBJECTS, VOICE_OPTIONS } from '../data/catalog';
 import type { DepthLevel, EducationRole, UserPreferences, VoiceId } from '../types';
@@ -10,6 +11,15 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ open, preferences, onUpdate, onClose }: SettingsModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const fieldClass =
@@ -24,7 +34,7 @@ export function SettingsModal({ open, preferences, onUpdate, onClose }: Settings
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-2xl border border-[#DFE4EE] bg-white p-6 shadow-2xl dark:border-[#1E2D4A] dark:bg-[#0E1628]"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#DFE4EE] bg-white p-6 shadow-2xl dark:border-[#1E2D4A] dark:bg-[#0E1628]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 border-b border-[#DFE4EE] pb-4 dark:border-[#1E2D4A]">

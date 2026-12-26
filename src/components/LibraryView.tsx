@@ -158,7 +158,7 @@ export function LibraryView({
             <select
               value={roleFilter}
               onChange={(e) => setRoleFilter(e.target.value as EducationRole | 'all')}
-              className="rounded-lg border border-[#C6D0E1] bg-white px-3 py-2 text-sm text-[#0F172A] dark:border-[#243554] dark:bg-[#0E1628] dark:text-[#F1F5F9]"
+              className="rounded-lg border border-[#C6D0E1] bg-white pl-3 pr-8 py-2 text-sm text-[#0F172A] dark:border-[#243554] dark:bg-[#0E1628] dark:text-[#F1F5F9]"
             >
               <option value="all">All levels</option>
               {ROLES.map((r) => (
@@ -203,6 +203,7 @@ export function LibraryView({
                     <button
                       type="button"
                       onClick={() => setSelectedId(item.id)}
+                      aria-current={active ? 'true' : undefined}
                       className="min-w-0 flex-1 text-left cursor-pointer"
                     >
                       <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] capitalize">

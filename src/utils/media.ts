@@ -34,6 +34,26 @@ export function getSupportedAudioMimeType(): string {
   return 'audio/webm';
 }
 
+export function createSafeMediaRecorder(stream: MediaStream): {
+  recorder: MediaRecorder;
+  mimeType: string;
+} {
+  const preferred = getSupportedAudioMimeType();
+  try {
+    if (
+      typeof MediaRecorder !== 'undefined' &&
+      typeof MediaRecorder.isTypeSupported === 'function' &&
+      MediaRecorder.isTypeSupported(preferred)
+    ) {
+      return { recorder: new MediaRecorder(stream, { mimeType: preferred }), mimeType: preferred };
+    }
+  } catch {
+    // Fall back to browser default MIME type
+  }
+  const recorder = new MediaRecorder(stream);
+  return { recorder, mimeType: recorder.mimeType || preferred };
+}
+
 export function downloadTextFile(filename: string, content: string, mime = 'text/markdown;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);

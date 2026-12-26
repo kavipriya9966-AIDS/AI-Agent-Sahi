@@ -30,7 +30,7 @@ import {
   getStarterPromptsForRole,
   isRtlLanguage,
 } from '../utils/eduLogic';
-import { blobToBase64, getSupportedAudioMimeType } from '../utils/media';
+import { blobToBase64, createSafeMediaRecorder } from '../utils/media';
 import { AudioControls } from './AudioPlayerBar';
 import { MarkdownContent } from './MarkdownContent';
 
@@ -103,8 +103,24 @@ export function ChatWorkspace({
     }
   }, [session.messages.length, isStreaming, isEmpty]);
 
+  const mountedRef = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (mediaRecorderRef.current) {
+        mediaRecorderRef.current.onstop = null;
+        if (mediaRecorderRef.current.state !== 'inactive') {
+          try {
+            mediaRecorderRef.current.stop();
+          } catch {
+            // ignore stop errors on unmount
+          }
+        }
+      }
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       }
@@ -151,8 +167,13 @@ export function ChatWorkspace({
 
     try {
       if (file.type.startsWith('image/')) {
+        if (file.size > 10 * 1024 * 1024) {
+          setInputNotice('Please upload an image smaller than 10 MB.');
+          return;
+        }
         const data = await blobToBase64(file);
         const previewUrl = URL.createObjectURL(file);
+        if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
         setAttachment({
           name: file.name,
           kind: 'image',
@@ -167,6 +188,7 @@ export function ChatWorkspace({
           return;
         }
         const data = await blobToBase64(file);
+        if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
         setAttachment({
           name: file.name,
           kind: 'pdf',
@@ -176,9 +198,14 @@ export function ChatWorkspace({
         });
       } else if (
         file.type.startsWith('text/') ||
-        /\.(txt|md|csv|json|py|js|ts|java|c|cpp)$/i.test(file.name)
+        /\.(txt|md|csv|json|py|js|jsx|ts|tsx|java|c|cpp|html|css)$/i.test(file.name)
       ) {
+        if (file.size > 2 * 1024 * 1024) {
+          setInputNotice('Please upload a text or code file smaller than 2 MB.');
+          return;
+        }
         const textContent = await file.text();
+        if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
         setAttachment({
           name: file.name,
           kind: 'text',
@@ -188,7 +215,7 @@ export function ChatWorkspace({
           sizeBytes: file.size,
         });
       } else {
-        setInputNotice('Supported files: images (PNG/JPG/WebP), PDFs, and text/code notes (.txt, .md, .csv).');
+        setInputNotice('Supported files: images (PNG/JPG/WebP), PDFs, and text/code notes (.txt, .md, .csv, .json, .py, .js, .ts).');
       }
     } catch {
       setInputNotice('Could not read that file. Please try uploading it again.');
@@ -219,8 +246,7 @@ export function ChatWorkspace({
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mediaStreamRef.current = stream;
-      const mimeType = getSupportedAudioMimeType();
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const { recorder, mimeType } = createSafeMediaRecorder(stream);
       audioChunksRef.current = [];
 
       recorder.ondataavailable = (ev) => {
@@ -229,6 +255,7 @@ export function ChatWorkspace({
 
       recorder.onstop = async () => {
         stopRecordingTracks();
+        if (!mountedRef.current) return;
         const blob = new Blob(audioChunksRef.current, { type: mimeType });
         if (blob.size < 256) {
           setInputNotice('Recording was too short. Please try speaking again.');
@@ -242,12 +269,15 @@ export function ChatWorkspace({
             mimeType,
             languageHint: currentLanguage.name,
           });
+          if (!mountedRef.current) return;
           setDraft((prev) => (prev ? `${prev} ${transcript}` : transcript));
           textareaRef.current?.focus();
         } catch (err) {
-          setInputNotice(err instanceof Error ? err.message : 'Voice typing failed. Please try again.');
+          if (mountedRef.current) {
+            setInputNotice(err instanceof Error ? err.message : 'Voice typing failed. Please try again.');
+          }
         } finally {
-          setIsTranscribing(false);
+          if (mountedRef.current) setIsTranscribing(false);
         }
       };
 
@@ -256,7 +286,9 @@ export function ChatWorkspace({
       setIsRecording(true);
     } catch {
       stopRecordingTracks();
-      setInputNotice('Microphone access was blocked. Allow microphone permission to use voice typing.');
+      if (mountedRef.current) {
+        setInputNotice('Microphone access was blocked. Allow microphone permission to use voice typing.');
+      }
     }
   };
 
@@ -264,7 +296,8 @@ export function ChatWorkspace({
     try {
       await navigator.clipboard.writeText(msg.text);
       setCopiedId(msg.id);
-      setTimeout(() => setCopiedId(null), 1800);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1800);
     } catch {
       setInputNotice('Could not copy text to clipboard.');
     }
@@ -307,7 +340,10 @@ export function ChatWorkspace({
           </div>
           <button
             type="button"
-            onClick={() => setAttachment(null)}
+            onClick={() => {
+              if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
+              setAttachment(null);
+            }}
             aria-label="Remove attached file"
             className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#DFE4EE] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:bg-[#1E2D4A] dark:hover:text-white cursor-pointer"
           >
@@ -368,7 +404,7 @@ export function ChatWorkspace({
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*,.pdf,text/plain,.md,.csv,.py,.js,.ts,.java,.c,.cpp"
+            accept="image/*,.pdf,text/plain,.md,.csv,.json,.py,.js,.jsx,.ts,.tsx,.java,.c,.cpp,.html,.css"
             onChange={handleFileChange}
             className="hidden"
           />
@@ -652,6 +688,20 @@ export function ChatWorkspace({
                       </a>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {msg.error && (
+                <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#FECACA] pt-3 dark:border-[#7F1D1D]">
+                  <button
+                    type="button"
+                    disabled={isStreaming}
+                    onClick={() => onRegenerateMessage(msg.id)}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#FCA5A5] bg-white px-3 py-1.5 text-xs font-medium text-[#B91C1C] hover:bg-[#FEE2E2] dark:border-[#7F1D1D] dark:bg-[#1F0F12] dark:text-[#FCA5A5] dark:hover:bg-[#3A161C] cursor-pointer disabled:opacity-45"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Try again
+                  </button>
                 </div>
               )}
 

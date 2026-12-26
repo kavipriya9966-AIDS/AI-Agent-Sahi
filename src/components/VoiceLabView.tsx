@@ -13,7 +13,7 @@ import { LANGUAGES, ROLES, SUBJECTS, VOICE_OPTIONS } from '../data/catalog';
 import type { EducationRole, VoiceId, VoiceTurn } from '../types';
 import { askTutorUnary, synthesizeSpeech, transcribeAudioBlob } from '../utils/api';
 import { getLanguageByCode, isRtlLanguage } from '../utils/eduLogic';
-import { blobToBase64, getSupportedAudioMimeType } from '../utils/media';
+import { blobToBase64, createSafeMediaRecorder } from '../utils/media';
 import { MarkdownContent } from './MarkdownContent';
 
 const VOICE_IMAGE_PATH = '/src/assets/images/sahi_voice_orb_1797789781752.jpg';
@@ -66,8 +66,25 @@ export function VoiceLabView({
   const rafRef = useRef<number | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const mountedRef = useRef(true);
 
   const replyLangObj = getLanguageByCode(replyLang);
+
+  useEffect(() => {
+    setRole(defaultRole);
+  }, [defaultRole]);
+
+  useEffect(() => {
+    setSubject(defaultSubject);
+  }, [defaultSubject]);
+
+  useEffect(() => {
+    setReplyLang(defaultLanguageCode);
+  }, [defaultLanguageCode]);
+
+  useEffect(() => {
+    setVoice(defaultVoice);
+  }, [defaultVoice]);
 
   const cleanupMedia = () => {
     if (rafRef.current) {
@@ -82,11 +99,25 @@ export function VoiceLabView({
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
-    setLevels(Array.from({ length: 18 }, () => 0.22));
+    if (mountedRef.current) {
+      setLevels(Array.from({ length: 18 }, () => 0.22));
+    }
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      if (recorderRef.current) {
+        recorderRef.current.onstop = null;
+        if (recorderRef.current.state !== 'inactive') {
+          try {
+            recorderRef.current.stop();
+          } catch {
+            // ignore stop errors on unmount
+          }
+        }
+      }
       cleanupMedia();
       activeAudioRef.current?.pause();
     };
@@ -174,10 +205,10 @@ export function VoiceLabView({
     }
 
     try {
+      activeAudioRef.current?.pause();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
-      const mimeType = getSupportedAudioMimeType();
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const { recorder, mimeType } = createSafeMediaRecorder(stream);
       chunksRef.current = [];
 
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -208,14 +239,22 @@ export function VoiceLabView({
 
       recorder.onstop = async () => {
         cleanupMedia();
+        if (!mountedRef.current) return;
         const blob = new Blob(chunksRef.current, { type: mimeType });
         if (blob.size < 256) {
           setStage('error');
           setErrorMsg('The recording was too short. Please try again.');
           return;
         }
-        const base64 = await blobToBase64(blob);
-        await processAudioInput(base64, mimeType);
+        try {
+          const base64 = await blobToBase64(blob);
+          await processAudioInput(base64, mimeType);
+        } catch {
+          if (mountedRef.current) {
+            setStage('error');
+            setErrorMsg('Could not read the recorded audio. Please try again.');
+          }
+        }
       };
 
       recorderRef.current = recorder;
@@ -252,10 +291,22 @@ export function VoiceLabView({
     setPreviewLoading(true);
     setErrorMsg(null);
     try {
+      const localizedSamples: Record<string, string> = {
+        en: 'Hello, I am Sahi. Ask me any question and we will walk through it step by step.',
+        es: 'Hola, soy Sahi. Hazme cualquier pregunta y la explicaremos paso a paso.',
+        fr: 'Bonjour, je suis Sahi. Posez-moi n’importe quelle question et nous l’expliquerons étape par étape.',
+        de: 'Hallo, ich bin Sahi. Stell mir eine Frage und wir erklären sie Schritt für Schritt.',
+        hi: 'नमस्ते, मैं सही हूँ। कोई भी सवाल पूछिए, हम उसे चरण-दर-चरण समझेंगे।',
+        ta: 'வணக்கம், நான் சஹி. எந்தக் கேள்வியையும் கேளுங்கள், படிப்படியாக விளக்குகிறேன்.',
+        te: 'నమస్కారం, నేను సహి. ఏ ప్రశ్ననైనా అడగండి, దశల వారీగా వివరిస్తాను.',
+        ar: 'مرحباً، أنا ساهي. اسألني أي سؤال وسنشرحه خطوة بخطوة.',
+        zh: '你好，我是 Sahi。请随时提问，我会一步步为你讲解。',
+        ja: 'こんにちは、Sahiです。何でも質問してください。一歩ずつ分かりやすく説明します。',
+        pt: 'Olá, eu sou Sahi. Faça qualquer pergunta e vamos explicar passo a passo.',
+      };
       const sampleText =
-        replyLang === 'en'
-          ? 'Hello, I am Sahi. Ask me any question and we will walk through it step by step.'
-          : 'Sahi is ready to explain concepts clearly in your chosen language.';
+        localizedSamples[replyLang] ??
+        `Hello, I am Sahi, ready to help you learn clearly in ${replyLangObj.name}.`;
       const res = await synthesizeSpeech({
         text: sampleText,
         languageCode: replyLangObj.speechLocale,

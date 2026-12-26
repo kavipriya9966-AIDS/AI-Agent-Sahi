@@ -208,6 +208,31 @@ function extractApiError(err: unknown): { status: number; message: string } {
   };
 }
 
+function safeParseJson(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim();
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  return JSON.parse(unfenced) as Record<string, unknown>;
+}
+
+function normalizeQuizResource(parsed: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(parsed.questions)) return parsed;
+  const seen = new Set<string>();
+  const questions = parsed.questions.map((q, idx) => {
+    if (!q || typeof q !== 'object') return q;
+    const item = q as Record<string, unknown>;
+    let id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `q-${idx + 1}`;
+    if (seen.has(id)) {
+      id = `q-${idx + 1}-${seen.size + 1}`;
+    }
+    seen.add(id);
+    return { ...item, id };
+  });
+  return { ...parsed, questions };
+}
+
 function extractSourcesFromSteps(steps: unknown[] | undefined): CitationSource[] {
   const byUrl = new Map<string, CitationSource>();
   for (const step of steps ?? []) {
@@ -482,6 +507,17 @@ function formatHistoryAsPrompt(
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '30mb' }));
+  app.use((err: { status?: number; type?: string; message?: string }, _req: Request, res: Response, next: (err?: unknown) => void) => {
+    if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+      res.status(413).json({ error: 'The uploaded file is too large. Please try a smaller file.' });
+      return;
+    }
+    if (err && err.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Invalid request data. Please refresh and try again.' });
+      return;
+    }
+    next(err);
+  });
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok', hasKey: Boolean(process.env.GEMINI_API_KEY) });
@@ -980,7 +1016,7 @@ async function startServer() {
     try {
       const interaction = await createUnaryWithFallback({
         input: prompt,
-        system_instruction: `You are Sahi, an expert global curriculum designer, professor, and multilingual educator. Return valid JSON matching the requested schema. All human-readable content must be written in ${languageName}.`,
+        system_instruction: `You are Sahi, an expert global curriculum designer, professor, and multilingual educator. Return valid JSON matching the requested schema. All human-readable content must be written in ${languageName}. Write math formulas and chemical equations in clean Unicode/plain text (e.g., H₂O, CO₂, x², √x, →) instead of raw LaTeX ($...$ or \\text{...}).`,
         thinking_level: 'low',
         response_format: {
           type: 'text',
@@ -995,7 +1031,8 @@ async function startServer() {
         return;
       }
 
-      const parsed = JSON.parse(raw);
+      const rawParsed = safeParseJson(raw);
+      const parsed = String(type) === 'quiz' ? normalizeQuizResource(rawParsed) : rawParsed;
       res.json({
         resource: parsed,
         meta: {

@@ -132,6 +132,7 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
+  const attachmentCacheRef = useRef<Map<string, StudyAttachment>>(new Map());
   const noticeTimerRef = useRef<number | null>(null);
 
   const showNotice = useCallback((text: string) => {
@@ -232,13 +233,19 @@ export default function App() {
     );
   }, [activeSessionId]);
 
-  const handleStopAudio = useCallback(() => {
+  const detachCurrentAudio = useCallback(() => {
     if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
-    setAudioState({ id: null, status: 'idle' });
   }, []);
+
+  const handleStopAudio = useCallback(() => {
+    detachCurrentAudio();
+    setAudioState({ id: null, status: 'idle' });
+  }, [detachCurrentAudio]);
 
   const handlePauseAudio = useCallback(() => {
     if (audioRef.current && audioState.status === 'playing') {
@@ -249,6 +256,8 @@ export default function App() {
 
   const handlePlayAudio = useCallback(
     async (text: string, id: string, languageCode: string) => {
+      const cacheKey = `${id}|${preferences.voice}|${languageCode}`;
+
       // Resume if the same item is currently paused
       if (audioState.id === id && audioState.status === 'paused' && audioRef.current) {
         try {
@@ -260,13 +269,9 @@ export default function App() {
         return;
       }
 
-      // Stop any existing playback
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current.currentTime = 0;
-      }
+      detachCurrentAudio();
 
-      const cachedUrl = audioCacheRef.current.get(id);
+      const cachedUrl = audioCacheRef.current.get(cacheKey);
       if (cachedUrl) {
         const player = new Audio(cachedUrl);
         audioRef.current = player;
@@ -289,7 +294,7 @@ export default function App() {
           languageCode: lang.speechLocale,
           voice: preferences.voice,
         });
-        audioCacheRef.current.set(id, audioUrl);
+        audioCacheRef.current.set(cacheKey, audioUrl);
         const player = new Audio(audioUrl);
         audioRef.current = player;
         player.onended = () => setAudioState({ id: null, status: 'idle' });
@@ -301,7 +306,7 @@ export default function App() {
         showNotice(err instanceof Error ? err.message : 'Audio playback failed.');
       }
     },
-    [audioState, preferences.voice, showNotice]
+    [audioState, detachCurrentAudio, preferences.voice, showNotice]
   );
 
   const getAudioStatus = useCallback(
@@ -328,25 +333,31 @@ export default function App() {
 
   const handleDeleteSession = useCallback(
     (sessionId: string) => {
-      setSessions((prev) => {
-        const next = prev.filter((s) => s.id !== sessionId);
-        if (next.length === 0) {
-          const fallback = createEmptySession({
-            role: preferences.role,
-            subject: preferences.subject,
-            languageCode: preferences.languageCode,
-            depth: preferences.depth,
-          });
-          setActiveSessionId(fallback.id);
-          return [fallback];
-        }
-        if (activeSessionId === sessionId) {
-          setActiveSessionId(next[0].id);
-        }
-        return next;
-      });
+      if (sessionId === activeSessionId) {
+        abortRef.current?.abort();
+        setIsStreaming(false);
+      }
+
+      const remaining = sessions.filter((s) => s.id !== sessionId);
+      if (remaining.length === 0) {
+        const fallback = createEmptySession({
+          role: preferences.role,
+          subject: preferences.subject,
+          languageCode: preferences.languageCode,
+          depth: preferences.depth,
+          stepByStep: preferences.stepByStep,
+        });
+        setSessions([fallback]);
+        setActiveSessionId(fallback.id);
+        return;
+      }
+
+      setSessions(remaining);
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(remaining[0].id);
+      }
     },
-    [activeSessionId, preferences]
+    [activeSessionId, preferences, sessions]
   );
 
   const runTutorStream = useCallback(
@@ -490,8 +501,13 @@ export default function App() {
       const trimmed = text.trim();
       if (!trimmed) return;
 
+      const userMsgId = `msg-u-${Date.now()}`;
+      if (options?.attachment) {
+        attachmentCacheRef.current.set(userMsgId, options.attachment);
+      }
+
       const userMsg: ChatMessage = {
-        id: `msg-u-${Date.now()}`,
+        id: userMsgId,
         role: 'user',
         text: trimmed,
         timestamp: new Date().toISOString(),
@@ -558,7 +574,14 @@ export default function App() {
         .filter((m) => !m.error && m.text.trim())
         .map((m) => ({ role: m.role, text: m.text }));
 
-      audioCacheRef.current.delete(assistantMsgId);
+      for (const key of Array.from(audioCacheRef.current.keys())) {
+        if (key.startsWith(`${assistantMsgId}|`)) {
+          audioCacheRef.current.delete(key);
+        }
+      }
+      if (audioState.id === assistantMsgId) {
+        handleStopAudio();
+      }
       setSessions((prev) =>
         prev.map((sess) => {
           if (sess.id !== activeSession.id) return sess;
@@ -574,9 +597,10 @@ export default function App() {
 
       void runTutorStream(activeSession, historyBefore, userMsg.text, assistantMsgId, {
         useSearch: activeSession.messages[idx]?.usedSearch,
+        attachment: attachmentCacheRef.current.get(userMsg.id),
       });
     },
-    [activeSession, isStreaming, runTutorStream]
+    [activeSession, audioState.id, handleStopAudio, isStreaming, runTutorStream]
   );
 
   const handleStopStreaming = useCallback(() => {
@@ -908,7 +932,12 @@ export default function App() {
           {activeView === 'library' && (
             <LibraryView
               items={libraryItems}
-              onDeleteItem={(id) => setLibraryItems((prev) => prev.filter((item) => item.id !== id))}
+              onDeleteItem={(id) => {
+                if (audioState.id === id) {
+                  handleStopAudio();
+                }
+                setLibraryItems((prev) => prev.filter((item) => item.id !== id));
+              }}
               getAudioStatus={getAudioStatus}
               onPlayAudio={handlePlayAudio}
               onPauseAudio={handlePauseAudio}

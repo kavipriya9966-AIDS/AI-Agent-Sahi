@@ -14,7 +14,7 @@ import {
 import type { SearchEntry, UserPreferences } from '../types';
 import { runSmartSearch, transcribeAudioBlob } from '../utils/api';
 import { getLanguageByCode, isRtlLanguage } from '../utils/eduLogic';
-import { blobToBase64, getSupportedAudioMimeType } from '../utils/media';
+import { blobToBase64, createSafeMediaRecorder } from '../utils/media';
 import { AudioControls } from './AudioPlayerBar';
 import { MarkdownContent } from './MarkdownContent';
 
@@ -64,8 +64,32 @@ export function SmartSearchView({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const mountedRef = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
 
   const langObj = getLanguageByCode(preferences.languageCode);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (recorderRef.current) {
+        recorderRef.current.onstop = null;
+        if (recorderRef.current.state !== 'inactive') {
+          try {
+            recorderRef.current.stop();
+          } catch {
+            // ignore stop errors on unmount
+          }
+        }
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (pendingQuery && pendingQuery.trim()) {
@@ -138,15 +162,19 @@ export function SmartSearchView({
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
-      const mimeType = getSupportedAudioMimeType();
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const { recorder, mimeType } = createSafeMediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       recorder.onstop = async () => {
         stopTracks();
+        if (!mountedRef.current) return;
         const blob = new Blob(chunksRef.current, { type: mimeType });
+        if (blob.size < 256) {
+          setError('Recording was too short. Please try speaking again.');
+          return;
+        }
         setIsTranscribing(true);
         try {
           const base64 = await blobToBase64(blob);
@@ -155,12 +183,15 @@ export function SmartSearchView({
             mimeType,
             languageHint: langObj.name,
           });
+          if (!mountedRef.current) return;
           setQuery(transcript);
-          executeSearch(transcript);
+          void executeSearch(transcript);
         } catch (err) {
-          setError(err instanceof Error ? err.message : 'Could not recognize speech.');
+          if (mountedRef.current) {
+            setError(err instanceof Error ? err.message : 'Could not recognize speech.');
+          }
         } finally {
-          setIsTranscribing(false);
+          if (mountedRef.current) setIsTranscribing(false);
         }
       };
       recorderRef.current = recorder;
@@ -168,7 +199,7 @@ export function SmartSearchView({
       setIsRecording(true);
     } catch {
       stopTracks();
-      setError('Microphone permission was denied.');
+      if (mountedRef.current) setError('Microphone permission was denied.');
     }
   };
 
@@ -176,7 +207,8 @@ export function SmartSearchView({
     try {
       await navigator.clipboard.writeText(entry.answer);
       setCopiedId(entry.id);
-      setTimeout(() => setCopiedId(null), 1800);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 1800);
     } catch {
       // ignore clipboard errors
     }
@@ -259,8 +291,9 @@ export function SmartSearchView({
             <button
               key={s}
               type="button"
+              disabled={isLoading || isTranscribing}
               onClick={() => executeSearch(s)}
-              className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/15 hover:text-white transition-colors cursor-pointer"
+              className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-white/15 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
             >
               {s}
             </button>
@@ -270,7 +303,18 @@ export function SmartSearchView({
 
       {/* Search Results */}
       <section className="space-y-5">
-        {entries.length === 0 ? (
+        {isLoading && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-3 rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF]/70 px-6 py-5 text-sm font-medium text-[#1E3A8A] dark:border-[#1E3A8A] dark:bg-[#101C36] dark:text-[#93C5FD]"
+          >
+            <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+            <span>Searching and preparing a clear explanation in {langObj.name}…</span>
+          </div>
+        )}
+
+        {entries.length === 0 && !isLoading ? (
           <div className="rounded-2xl border border-dashed border-[#C6D0E1] bg-white/70 p-10 text-center dark:border-[#1E2D4A] dark:bg-[#0E1628]/70">
             <p className="text-sm text-[#475569] dark:text-[#94A3B8]">
               Enter a question above or pick one of the suggestions to get a clear answer with source links.
@@ -288,7 +332,10 @@ export function SmartSearchView({
                 <p className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
                   Smart Search · {getLanguageByCode(entry.languageCode).nativeName}
                 </p>
-                <h2 className="font-display mt-1 text-xl sm:text-2xl font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                <h2
+                  dir={rtl ? 'rtl' : 'ltr'}
+                  className="font-display mt-1 text-xl sm:text-2xl font-semibold text-[#0F172A] dark:text-[#F8FAFC]"
+                >
                   {entry.query}
                 </h2>
 

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { Loader2, Mic, Square, X } from 'lucide-react';
 import { transcribeAudioBlob } from '../utils/api';
 import { getLanguageByCode } from '../utils/eduLogic';
-import { blobToBase64, getSupportedAudioMimeType } from '../utils/media';
+import { blobToBase64, createSafeMediaRecorder } from '../utils/media';
 import { parseVoiceCommand } from '../utils/voiceCommands';
 import type { VoiceCommandAction } from '../utils/voiceCommands';
 
@@ -47,15 +47,39 @@ export function VoiceCommandModal({
     }
   };
 
+  const cancelRecording = () => {
+    if (recorderRef.current) {
+      recorderRef.current.onstop = null;
+      if (recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      recorderRef.current = null;
+    }
+    stopTracks();
+  };
+
   useEffect(() => {
     if (!open) {
-      stopTracks();
+      cancelRecording();
       setStatus('idle');
       setMessage('Tap the microphone and say what you want to do.');
       setManualCommand('');
+      return;
     }
-    return () => stopTracks();
-  }, [open]);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      cancelRecording();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -82,8 +106,7 @@ export function VoiceCommandModal({
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
-      const mimeType = getSupportedAudioMimeType();
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const { recorder, mimeType } = createSafeMediaRecorder(stream);
       chunksRef.current = [];
 
       recorder.ondataavailable = (ev) => {

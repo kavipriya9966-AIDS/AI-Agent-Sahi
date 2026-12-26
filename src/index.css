@@ -50,6 +50,7 @@ html.dark,
 html.dark body {
   background-color: #070B14;
   color: #F1F5F9;
+  color-scheme: dark;
 }
 
 .sahi-app-shell {
@@ -242,13 +243,17 @@ html.dark .prose-academic th {
 }
 
 @media print {
-  header, nav, .no-print {
+  header, nav, aside, .no-print {
     display: none !important;
   }
-  body, html.dark body {
+  body, html.dark body, .sahi-app-shell, html.dark .sahi-app-shell {
     background: #FFFFFF !important;
     background-image: none !important;
     color: #000000 !important;
+  }
+  main {
+    width: 100% !important;
+    max-width: none !important;
   }
 }
 

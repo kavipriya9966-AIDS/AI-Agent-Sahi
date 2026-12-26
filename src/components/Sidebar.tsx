@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   BookOpen,
   FilePlus2,
@@ -51,6 +51,15 @@ export function Sidebar({
   onOpenSettings,
 }: SidebarProps) {
   const [historyQuery, setHistoryQuery] = useState('');
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseMobile();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [mobileOpen, onCloseMobile]);
 
   const filteredSessions = historyQuery.trim()
     ? sessions.filter((s) =>

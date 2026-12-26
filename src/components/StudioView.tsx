@@ -79,6 +79,18 @@ export function StudioView({
     }
   }, [initialType, onConsumeInitialType]);
 
+  useEffect(() => {
+    setRole(defaultRole);
+  }, [defaultRole]);
+
+  useEffect(() => {
+    setSubject(defaultSubject);
+  }, [defaultSubject]);
+
+  useEffect(() => {
+    setLanguageCode(defaultLanguageCode);
+  }, [defaultLanguageCode]);
+
   const selectedTypeMeta = STUDIO_TYPES.find((t) => t.id === resourceType) ?? STUDIO_TYPES[0];
   const currentLanguage = getLanguageByCode(languageCode);
 
@@ -107,6 +119,7 @@ export function StudioView({
         notes: notes.trim(),
       });
 
+      setCopied(false);
       setGenerated({
         id: `studio-${Date.now()}`,
         type: resourceType,
@@ -261,7 +274,7 @@ export function StudioView({
                 setTopic(e.target.value);
                 if (validationError) setValidationError(null);
               }}
-              placeholder="e.g., Newton’s Second Law, Python Recursion, Macroeconomics"
+              placeholder="e.g., Newton’s Laws, Python Recursion"
               aria-invalid={Boolean(validationError)}
               className={`mt-1.5 w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#2563EB] dark:bg-[#0B1120] dark:text-[#F1F5F9] ${
                 validationError
@@ -414,7 +427,21 @@ export function StudioView({
 
         {/* Preview Stage */}
         <div className="min-w-0">
-          {generated ? (
+          {isGenerating ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex min-h-[420px] flex-col items-center justify-center rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF]/60 p-8 text-center dark:border-[#1E3A8A] dark:bg-[#101C36]"
+            >
+              <Loader2 className="h-7 w-7 animate-spin text-[#1D4ED8] dark:text-[#60A5FA]" />
+              <h2 className="font-display mt-4 text-xl font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                Building your {selectedTypeMeta.label.toLowerCase()}…
+              </h2>
+              <p className="mt-2 max-w-md text-sm text-[#475569] dark:text-[#CBD5E1]">
+                Structuring objectives, examples, and answer keys in {currentLanguage.name}.
+              </p>
+            </div>
+          ) : generated ? (
             <ResourceViewer
               key={generated.id}
               id={generated.id}

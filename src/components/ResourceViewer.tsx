@@ -22,7 +22,7 @@ import type {
   StructuredResource,
   WorksheetResource,
 } from '../types';
-import { gradeQuiz, isRtlLanguage } from '../utils/eduLogic';
+import { formatResourceToMarkdown, gradeQuiz, isRtlLanguage } from '../utils/eduLogic';
 import { AudioControls } from './AudioPlayerBar';
 import { MarkdownContent } from './MarkdownContent';
 
@@ -87,7 +87,11 @@ export function ResourceViewer({
 
   const gradeResult = quizData && submitted ? gradeQuiz(quizData.questions, answers) : null;
 
-  const speakableText = markdown ? `${title}. ${markdown}` : [title, summary].filter(Boolean).join('. ');
+  const speakableText = resource
+    ? formatResourceToMarkdown({ title, type, subject, role, summary, resource })
+    : markdown
+    ? `${title}. ${markdown}`
+    : [title, summary].filter(Boolean).join('. ');
 
   const actionBtnClass =
     'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DFE4EE] bg-white px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#EDF1F7] dark:border-[#1E2D4A] dark:bg-[#131E35] dark:text-[#E2E8F0] dark:hover:bg-[#1B2B4B] transition-colors cursor-pointer';
