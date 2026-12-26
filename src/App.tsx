@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, Moon, PanelLeft, Sun, X } from 'lucide-react';
+import { AudioLines, Mic, Moon, PanelLeft, Sun, X } from 'lucide-react';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { LibraryView } from './components/LibraryView';
 import { SettingsModal } from './components/SettingsModal';
@@ -51,6 +51,7 @@ const STORAGE_KEYS = {
   sessions: 'sahi_tutor_sessions_v1',
   library: 'sahi_library_items_v1',
   searches: 'sahi_search_entries_v1',
+  voiceTurns: 'sahi_voice_turns_v1',
 } as const;
 
 const DEFAULT_PREFERENCES: UserPreferences = {
@@ -109,7 +110,9 @@ export default function App() {
   const [searchEntries, setSearchEntries] = useState<SearchEntry[]>(() =>
     readStorage<SearchEntry[]>(STORAGE_KEYS.searches, [])
   );
-  const [voiceTurns, setVoiceTurns] = useState<VoiceTurn[]>([]);
+  const [voiceTurns, setVoiceTurns] = useState<VoiceTurn[]>(() =>
+    readStorage<VoiceTurn[]>(STORAGE_KEYS.voiceTurns, [])
+  );
 
   const [activeView, setActiveView] = useState<AppView>('tutor');
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -193,12 +196,25 @@ export default function App() {
   }, [searchEntries]);
 
   useEffect(() => {
+    try {
+      const serializable = voiceTurns.slice(-20).map(({ audioUrl: _audioUrl, ...rest }) => rest);
+      window.localStorage.setItem(STORAGE_KEYS.voiceTurns, JSON.stringify(serializable));
+    } catch {
+      // ignore quota errors
+    }
+  }, [voiceTurns]);
+
+  useEffect(() => {
     return () => {
       abortRef.current?.abort();
       audioRef.current?.pause();
       if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeView]);
 
   const activeSession = useMemo(() => {
     return (
@@ -712,6 +728,41 @@ export default function App() {
     [preferences.role, preferences.subject, savedIds, showNotice]
   );
 
+  const handleContinueVoiceInChat = useCallback(
+    (turn: VoiceTurn) => {
+      handleStopAudio();
+      const fresh = createEmptySession({
+        role: preferences.role,
+        subject: preferences.subject,
+        languageCode: turn.responseLanguageCode,
+        depth: preferences.depth,
+        stepByStep: preferences.stepByStep,
+      });
+      fresh.title = buildSessionTitle(turn.transcript);
+      fresh.messages = [
+        {
+          id: `msg-u-${Date.now()}`,
+          role: 'user',
+          text: turn.transcript,
+          timestamp: turn.timestamp,
+          languageCode: turn.spokenLanguageCode,
+          inputMode: 'voice',
+        },
+        {
+          id: `msg-a-${Date.now() + 1}`,
+          role: 'assistant',
+          text: turn.answer,
+          timestamp: turn.timestamp,
+          languageCode: turn.responseLanguageCode,
+        },
+      ];
+      setSessions((prev) => [fresh, ...prev]);
+      setActiveSessionId(fresh.id);
+      setActiveView('tutor');
+    },
+    [handleStopAudio, preferences.depth, preferences.role, preferences.stepByStep, preferences.subject]
+  );
+
   const handleExecuteVoiceCommand = useCallback(
     (action: VoiceCommandAction) => {
       showNotice(action.label);
@@ -831,10 +882,28 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => {
+                handleStopAudio();
+                setActiveView('voice');
+              }}
+              aria-label="Open voice assistant"
+              title="Talk aloud with Sahi"
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                activeView === 'voice'
+                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8] dark:border-[#60A5FA] dark:bg-[#16233E] dark:text-[#93C5FD]'
+                  : 'border-[#DFE4EE] bg-white text-[#1D4ED8] hover:bg-[#EFF6FF] dark:border-[#1E2D4A] dark:bg-[#131E35] dark:text-[#60A5FA] dark:hover:bg-[#16233E]'
+              }`}
+            >
+              <AudioLines className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Voice Assistant</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setVoiceCmdOpen(true)}
               aria-label="Voice commands"
               title="Browse and control Sahi by voice"
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DFE4EE] bg-white px-2.5 py-1.5 text-xs font-medium text-[#1D4ED8] hover:bg-[#EFF6FF] dark:border-[#1E2D4A] dark:bg-[#131E35] dark:text-[#60A5FA] dark:hover:bg-[#16233E] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#DFE4EE] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#EDF1F7] dark:border-[#1E2D4A] dark:bg-[#131E35] dark:text-[#E2E8F0] dark:hover:bg-[#1B2B4B] transition-colors cursor-pointer"
             >
               <Mic className="h-3.5 w-3.5" />
               <span className="hidden md:inline">Voice Commands</span>
@@ -907,6 +976,12 @@ export default function App() {
               turns={voiceTurns}
               onAddTurn={(turn) => setVoiceTurns((prev) => [...prev, turn])}
               onSaveTurn={handleSaveVoiceTurn}
+              onContinueInChat={handleContinueVoiceInChat}
+              onClearTurns={() => {
+                setVoiceTurns([]);
+                showNotice('Voice conversation history cleared.');
+              }}
+              onStopGlobalAudio={handleStopAudio}
               savedTurnIds={savedIds}
             />
           )}
